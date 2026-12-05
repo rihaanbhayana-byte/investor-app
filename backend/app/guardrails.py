@@ -171,11 +171,30 @@ RISKY_OUTPUT = re.compile(
 CAUTION = "\n\n_Note: no investment is guaranteed, and this isn't a recommendation to buy or sell. Educational only, not financial advice._"
 
 
+# A whole line (or trailing sentence) that is only the disclaimer, in any wording the model uses.
+DISCLAIMER_LINE = re.compile(
+    r"(?im)^[ \t>*_]*(?:note:\s*)?(?:this is\s+)?(?:for\s+)?(?:educational(?: purposes)?(?: only)?[,.;:]?\s*(?:and\s+)?)?"
+    r"(?:this is\s+)?not (?:personal\s+)?financial advice\.?[ \t*_]*$"
+)
+DISCLAIMER = "Educational only, not financial advice."
+
+
+def one_disclaimer(text):
+    """The model is asked to end with the disclaimer and sometimes writes it twice (or the caution below adds
+    another). Remove every disclaimer-only line and put back exactly one at the end, if there was any."""
+    if not text:
+        return text
+    cleaned, n = DISCLAIMER_LINE.subn("", text)
+    if not n:
+        return text
+    return re.sub(r"\n{3,}", "\n\n", cleaned).rstrip() + "\n\n" + DISCLAIMER
+
+
 def check_output(text):
     if RISKY_OUTPUT.search(text or ""):
         stats["output_softened"] += 1
-        return (text or "") + CAUTION
-    return text
+        return DISCLAIMER_LINE.sub("", text or "").rstrip() + CAUTION  # the caution already carries the disclaimer
+    return one_disclaimer(text)
 
 
 # ---------------------------------------------------------------------
