@@ -59,6 +59,11 @@ EXPLANATIONS = {
 }
 
 
+LONG_HORIZON = 8  # years; below this the plan is at most Balanced Builder
+CAPPED_NOTE = (" Your answers point to Growth Seeker, but you need the money in {years} years. A stock-heavy mix can "
+               "take 5 or more years to recover from a crash, so your plan stays at Balanced Builder.")
+
+
 def horizon_points(years):
     if years < 3:
         return 0
@@ -92,14 +97,20 @@ def score_answers(answers, horizon_years):
         level = "moderate"
     else:
         level = "aggressive"
+    # A goal with a date (a house deposit in 6 years) can't wait out a long crash, so it never gets
+    # the most stock-heavy mix, however bold the answers are. Under 3 years is already Steady Saver.
+    capped = level == "aggressive" and horizon_years < LONG_HORIZON
+    if capped:
+        level = "moderate"
 
     max_score = 3 * (len(QUESTIONS) + 1)
     return {
         "score": score,
         "max_score": max_score,
         "risk_level": level,
-        "explanation": EXPLANATIONS[level],
-        "insight": personality_insight(answers, horizon_years, score, max_score, level),
+        "explanation": EXPLANATIONS[level] + (CAPPED_NOTE.format(years=horizon_years) if capped else ""),
+        "capped_by_horizon": capped,
+        "insight": personality_insight(answers, horizon_years, score, max_score, level, capped),
     }
 
 
@@ -113,7 +124,7 @@ SHORT = {
 }
 
 
-def personality_insight(answers, horizon_years, score, max_score, level):
+def personality_insight(answers, horizon_years, score, max_score, level, capped=False):
     """How clearly does this person fit their personality? Measured as the distance from their
     score to the cut-off of the neighbouring personality (bands: 0-6, 7-12, 13-18)."""
     from .confidence import insight
@@ -126,6 +137,20 @@ def personality_insight(answers, horizon_years, score, max_score, level):
             based_on=["Your timeline", "Your 5 answers"],
             assumptions=["Stocks can take 2 to 5 years to recover from a crash."],
         )
+    if capped:
+        return {
+            **insight(
+                "high", f"Set by your timeline: {NAMES[level]}",
+                f"You scored {score} of {max_score}, which is Growth Seeker, but money needed in under "
+                f"{LONG_HORIZON} years gets at most {NAMES[level]}.",
+                why=[f"You need the money in {horizon_years} years.",
+                     "Stock-heavy mixes have taken 5 or more years to recover after big crashes."],
+                based_on=["Your timeline", "Your 5 answers"],
+                assumptions=["Stocks can take 2 to 5 years or more to recover from a crash."],
+            ),
+            "neighbour": "aggressive",
+            "neighbour_name": NAMES["aggressive"],
+        }
     # distance (in points) to the nearest cut-off, and which personality sits on the other side
     if level == "conservative":
         gap, neighbour = 6.5 - score, "moderate"
