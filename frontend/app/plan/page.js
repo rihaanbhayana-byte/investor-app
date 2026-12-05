@@ -9,21 +9,27 @@ import { supabase } from "@/lib/supabase";
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// The steps follow the real requests: the answers are scored first, then the engine picks the funds
+// and replays market history for them, which is the slow part (often 20-30 seconds).
 const LOADING_STEPS = [
-  "Reading your answers...",
-  "Finding your investor personality...",
-  "Picking your funds...",
-  "Simulating 5,000 possible futures...",
+  "Reading your answers",
+  "Finding your investor personality",
+  "Picking your funds and simulating 5,000 possible futures",
 ];
+const PERSONALITY_NAMES = { conservative: "Steady Saver", moderate: "Balanced Builder", aggressive: "Growth Seeker" };
+const EXPECTED_SECONDS = 25;
 
-function Loading() {
-  const [i, setI] = useState(0);
+function Loading({ step = 0, level = null }) {
+  const [seconds, setSeconds] = useState(0);
   useEffect(() => {
-    const t = setInterval(() => setI((x) => Math.min(x + 1, LOADING_STEPS.length - 1)), 600);
+    const start = Date.now();
+    const t = setInterval(() => setSeconds(Math.floor((Date.now() - start) / 1000)), 500);
     return () => clearInterval(t);
   }, []);
+  // an estimate, never shown as finished until the results arrive
+  const pct = Math.min(95, Math.round(100 * (1 - Math.exp(-seconds / (EXPECTED_SECONDS / 2)))));
   return (
-    <div className="flex min-h-[60vh] flex-col items-center justify-center gap-8 text-center" role="status">
+    <div className="flex min-h-[60vh] flex-col items-center justify-center gap-8 text-center" role="status" aria-live="polite">
       <style>{`@keyframes sw-bar { 0%,100% { transform: scaleY(0.35) } 50% { transform: scaleY(1) } } @keyframes sw-fade { from { opacity: 0 } to { opacity: 1 } }`}</style>
       <div className="flex h-20 items-end gap-2" aria-hidden="true">
         {[0, 1, 2, 3, 4, 5, 6].map((b) => (
@@ -34,11 +40,42 @@ function Loading() {
           />
         ))}
       </div>
-      <div>
-        <h2 key={i} className="font-display text-3xl font-bold motion-safe:animate-[sw-fade_0.3s_ease-out_both]">
-          {LOADING_STEPS[i]}
-        </h2>
-        <p className="mt-2 text-muted">Replaying real market months since 2016 to see where your money could go.</p>
+      <div className="w-full max-w-md">
+        <h2 className="font-display text-3xl font-bold">Building your plan</h2>
+        <ol className="mt-6 space-y-3 text-left">
+          {LOADING_STEPS.map((label, i) => {
+            const done = i < step;
+            const active = i === step;
+            const text = i === 1 && done && level ? `Your investor personality: ${PERSONALITY_NAMES[level] || level}` : label;
+            return (
+              <li key={i} className={`flex items-start gap-3 ${done || active ? "" : "opacity-40"}`}>
+                <span
+                  aria-hidden="true"
+                  className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-xs font-bold ${
+                    done ? "border-brand bg-brand text-brand-ink" : active ? "border-brand text-brand" : "border-line text-muted"
+                  }`}
+                >
+                  {done ? "✓" : i + 1}
+                </span>
+                <span className={`motion-safe:animate-[sw-fade_0.3s_ease-out_both] ${active ? "font-semibold" : ""}`}>
+                  {text}
+                  {active ? "…" : ""}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+        <div className="mt-6 h-1.5 w-full overflow-hidden rounded-full bg-line" aria-hidden="true">
+          <div className="h-full rounded-full bg-brand transition-[width] duration-500" style={{ width: `${pct}%` }} />
+        </div>
+        <p className="mt-2 text-sm text-muted">
+          {seconds}s · usually 20 to 30 seconds
+        </p>
+        <p className="mt-4 text-sm text-muted">
+          {seconds < 45
+            ? "We replay real market months since 2016 for every fund in your mix, so the numbers are grounded in history."
+            : "Still working. The first plan of the day can take longer while the server starts up."}
+        </p>
       </div>
     </div>
   );
@@ -125,6 +162,7 @@ function ChoiceCard({ onClick, featured, icon, title, text, cta }) {
 
 export default function PlanPage() {
   const [phase, setPhase] = useState("intro"); // intro | loading | results
+  const [loadStep, setLoadStep] = useState({ step: 0, level: null });
   const [wizardMode, setWizardMode] = useState(null); // null (closed) | "ai" | "manual"
   const [goalText, setGoalText] = useState(""); // a goal typed on the home page, read by the AI straight away
   const [questions, setQuestions] = useState([]);
@@ -275,6 +313,7 @@ export default function PlanPage() {
     setPlan(p);
     setWizardMode(null);
     setPhase("loading");
+    setLoadStep({ step: 0, level: null });
     setError("");
     window.scrollTo({ top: 0 });
     try {
@@ -286,9 +325,11 @@ export default function PlanPage() {
         if (chosenLevel && chosenLevel !== risk.risk_level) {
           risk = { ...risk, quiz_level: risk.risk_level, risk_level: chosenLevel, chosen: true };
         }
+        setLoadStep({ step: 1, level: risk.risk_level });
         const goalText = all._goal_text || p.wishes || ""; // wishes can sit in the goal sentence itself
         const wishes = all._wishes || goalText;
         const sameLevel = !all._mix || (all._chosen_level || risk.risk_level) === risk.risk_level;
+        setLoadStep({ step: 2, level: risk.risk_level });
         const mix = await getMix(risk.risk_level, p, reopening && all._mix && sameLevel
           ? { constraints: all._constraints, fixed: all._mix }
           : { wishes });
@@ -385,7 +426,7 @@ export default function PlanPage() {
         </section>
       )}
 
-      {phase === "loading" && <Loading />}
+      {phase === "loading" && <Loading step={loadStep.step} level={loadStep.level} />}
 
       {phase === "results" && result && (
         <PlanResults result={result} goal={plan.goal} years={plan.years} inputs={{ initialAmount: plan.initialAmount, monthly: plan.monthly }} saved={saved} onStartOver={startOver} onChangePersonality={changePersonality} switching={switching} wishes={plan.answers?._wishes || ""} onRebuild={rebuildWithWishes} />
